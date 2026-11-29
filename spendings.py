@@ -295,6 +295,25 @@ def delete_last_spending():
     return "Last spending entry deleted successfully"
 
 
+@handle_sheets_errors("Error deleting income")
+def delete_last_income():
+    sheet = get_sheet_service()
+    result = sheet.values().get(spreadsheetId=SPREADSHEET_ID, range='Income!A:E').execute()
+    values = result.get('values', [])
+    if len(values) <= 1:
+        return "No income entries to delete"
+
+    row_number = len(values)
+    sheet.values().update(
+        spreadsheetId=SPREADSHEET_ID,
+        range=f'Income!A{row_number}:E{row_number}',
+        valueInputOption='USER_ENTERED',
+        body={'values': [['', '', '', '', '']]}
+    ).execute()
+    logger.info(f"Deleted last income entry (row {row_number})")
+    return "Last income entry deleted successfully"
+
+
 @handle_sheets_errors("Error updating category")
 def update_last_spending_category(text, row_number=None):
     """Update the category for a spending entry.
@@ -315,6 +334,13 @@ def update_last_spending_category(text, row_number=None):
         if not values or len(values) <= 1:
             return "No spending to update"
         row_number = len(values)
+    else:
+        result = sheet.values().get(
+            spreadsheetId=SPREADSHEET_ID, range=f'{SHEET_NAME}!A{row_number}:E{row_number}'
+        ).execute()
+        values = result.get('values', [])
+        if not values or not any(values[0]):
+            return "No spending to update"
     
     # Update category in column F
     range_to_update = f'{SHEET_NAME}!F{row_number}'

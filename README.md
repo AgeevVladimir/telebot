@@ -117,8 +117,11 @@ The test suite covers:
 To record income, send a message such as `+5000 Вовчик зарплата`. The amount
 must be positive and followed by a description; decimal amounts can use a dot
 or comma. Income is saved without a category, using the message time in the
-spreadsheet's `Europe/Paris` time zone. The cancel button continues to affect
-spending only. Spending reports remain unchanged; the balance depends on the
+spreadsheet's `Europe/Paris` time zone. The `❌ Расход` button clears the last
+spending entry, and `❌ Доход` clears the last income entry, regardless of who
+created it. Each button affects only its corresponding sheet; the row remains
+in the spreadsheet. The old `❌ Отмена` text still cancels the last spending.
+Spending reports remain unchanged; the balance depends on the
 spreadsheet's existing formulas.
 
 ## Categories
@@ -133,7 +136,6 @@ Available spending categories:
 - 🎢 Entertainment
 - 🎁 Gifts
 - 👕 Shopping
-- 🐈‍⬛ Cats
 - 🏡 Repairs
 - 🌐 Services
 - 📚 Education

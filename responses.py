@@ -118,9 +118,16 @@ def sample_responses(user_message, user_id=None, context_data=None):
             expense_text, row_number = pending_expenses[0]
             # Assign category to the specific row
             result = spendings.update_last_spending_category(user_message, row_number)
+            if result != "Category updated for the spending" and result != "No spending to update":
+                return result
             # Remove the processed expense from pending list
             pending_expenses.pop(0)
             set_pending_expenses(user_id, context_data, pending_expenses)
+
+            if result == "No spending to update":
+                if pending_expenses:
+                    return f"Spending '{expense_text}' no longer exists. Next expense: '{pending_expenses[0][0]}'\nPlease select a category:"
+                return f"Spending '{expense_text}' no longer exists."
             
             if pending_expenses:
                 # More expenses to categorize
@@ -143,12 +150,19 @@ def sample_responses(user_message, user_id=None, context_data=None):
                 return "Error saving spending. Please try again."
         
         # Check for cancel command
-        if user_message == "❌ Отмена":
+        if user_message in ("❌ Расход", "❌ Отмена"):
             try:
                 return spendings.delete_last_spending()
             except Exception as e:
                 logger.error(f"Error deleting spending: {e}")
                 return "Error canceling last spending."
+
+        if user_message == "❌ Доход":
+            try:
+                return spendings.delete_last_income()
+            except Exception as e:
+                logger.error(f"Error deleting income: {e}")
+                return "Error canceling last income."
         
         # Check for category selection
         if user_message in categories:
