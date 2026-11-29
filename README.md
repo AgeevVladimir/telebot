@@ -4,6 +4,7 @@ A Telegram bot for tracking personal finances, viewing spending statistics, and 
 ## Features
 
 - **Finance Tracking**: Record and categorize daily expenses
+- **Income Tracking**: Record income in the `Income` spreadsheet tab
 - **Statistics View**: Check spending by day, week, month, or year
 - **Total Balance Check**: View current total money
 - **Google Sheets Integration**: Store data in a Google Spreadsheet
@@ -112,6 +113,13 @@ The test suite covers:
    - Check total balance
    - View spending statistics by time period
    - Record expenses by category
+
+To record income, send a message such as `+5000 Вовчик зарплата`. The amount
+must be positive and followed by a description; decimal amounts can use a dot
+or comma. Income is saved without a category, using the message time in the
+spreadsheet's `Europe/Paris` time zone. The cancel button continues to affect
+spending only. Spending reports remain unchanged; the balance depends on the
+spreadsheet's existing formulas.
 
 ## Categories
 

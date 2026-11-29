@@ -1,14 +1,102 @@
 import pytest
+import asyncio
 import sys
 import os
-from unittest.mock import Mock, patch, MagicMock
-from datetime import datetime
+from unittest.mock import AsyncMock, Mock, patch, MagicMock
+from datetime import datetime, timezone
 
 # Add the project root to the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import responses
 import spendings
+import main
+
+
+class TestIncomeRouting:
+    def test_income_message_preserves_pending_expenses(self):
+        transaction_time = datetime(2026, 8, 31, 22, 30, tzinfo=timezone.utc)
+        update = Mock()
+        update.effective_chat.id = main.ALLOWED_CHAT_IDS[0]
+        update.effective_user.id = 42
+        update.message.text = ' +5000 Вовчик зарплата '
+        update.message.date = transaction_time
+        update.message.reply_text = AsyncMock()
+        context = Mock()
+        context.user_data = {'pending_42': [('10 coffee', 5)]}
+
+        with patch('spendings.save_income', return_value='Income saved successfully.') as save_income, \
+             patch('spendings.update_last_spending_category') as update_category:
+            asyncio.run(main.handle_message(update, context))
+
+        save_income.assert_called_once_with('+5000 Вовчик зарплата', transaction_time)
+        update_category.assert_not_called()
+        assert context.user_data == {'pending_42': [('10 coffee', 5)]}
+        update.message.reply_text.assert_awaited_once()
+
+    def test_income_then_pending_category(self):
+        update = Mock()
+        update.effective_chat.id = main.ALLOWED_CHAT_IDS[0]
+        update.effective_user.id = 42
+        update.message.text = '+12.50 Salary'
+        update.message.date = datetime(2026, 9, 1, 10, 0, tzinfo=timezone.utc)
+        update.message.reply_text = AsyncMock()
+        context = Mock()
+        context.user_data = {'pending_42': [('10 coffee', 5)]}
+
+        with patch('spendings.get_sheet_service') as service, \
+             patch('spendings.update_last_spending_category', return_value='Category updated') as category:
+            asyncio.run(main.handle_message(update, context))
+            update.message.text = '🛒 Продукты'
+            asyncio.run(main.handle_message(update, context))
+
+        assert service.return_value.values().append.call_args.kwargs['body']['values'] == [
+            [2026, 'sep', '01.09.2026 12:00:00', 12.5, "'Salary"]
+        ]
+        category.assert_called_once_with('🛒 Продукты', 5)
+        assert context.user_data['pending_42'] == []
+
+    def test_unauthorized_income_is_ignored(self):
+        update = Mock()
+        update.effective_chat.id = 999999999999
+        update.message.text = '+10 salary'
+
+        with patch('responses.process_income') as income_handler:
+            asyncio.run(main.handle_message(update, Mock()))
+
+        income_handler.assert_not_called()
+
+    def test_add_command_keeps_existing_handler(self):
+        update = Mock()
+        update.effective_chat.id = main.ALLOWED_CHAT_IDS[0]
+        update.effective_user.id = 42
+        update.message.reply_text = AsyncMock()
+        context = Mock()
+        context.args = ['+10', 'salary']
+        context.user_data = {}
+
+        with patch('responses.sample_responses', return_value='Unrecognized') as existing_handler, \
+             patch('responses.process_income') as income_handler:
+            asyncio.run(main.add_expense(update, context))
+
+        existing_handler.assert_called_once_with('+10 salary', user_id=42, context_data=context.user_data)
+        income_handler.assert_not_called()
+
+    def test_non_income_message_uses_existing_handler(self):
+        update = Mock()
+        update.effective_chat.id = main.ALLOWED_CHAT_IDS[0]
+        update.effective_user.id = 42
+        update.message.text = '10 coffee'
+        update.message.reply_text = AsyncMock()
+        context = Mock()
+        context.user_data = {}
+
+        with patch('responses.sample_responses', return_value='Spending saved') as existing_handler, \
+             patch('responses.process_income') as income_handler:
+            asyncio.run(main.handle_message(update, context))
+
+        existing_handler.assert_called_once_with('10 coffee', user_id=42, context_data=context.user_data)
+        income_handler.assert_not_called()
 
 
 class TestResponses:
@@ -90,6 +178,41 @@ class TestResponses:
 
 class TestSpendings:
     """Test cases for Google Sheets operations in spendings.py"""
+
+    @patch('spendings.get_sheet_service')
+    def test_save_income_appends_to_income_sheet(self, mock_service):
+        result = spendings.save_income('+5000 Вовчик зарплата', datetime(2026, 8, 31, 22, 30, tzinfo=timezone.utc))
+
+        mock_service.return_value.values().append.assert_called_once_with(
+            spreadsheetId=spendings.SPREADSHEET_ID,
+            range='Income!A1:E',
+            valueInputOption='USER_ENTERED',
+            body={'values': [[2026, 'sep', '01.09.2026 00:30:00', 5000.0, "'Вовчик зарплата"]]}
+        )
+        assert result == 'Income saved successfully.'
+
+    @pytest.mark.parametrize('text', ['+', '+0 test', '+-1 test', '+abc test', '+10', '+1 test\n+2 test'])
+    @patch('spendings.get_sheet_service')
+    def test_save_income_rejects_invalid_input(self, mock_service, text):
+        assert 'Please' in spendings.save_income(text, datetime.now(timezone.utc))
+        mock_service.assert_not_called()
+
+    @patch('spendings.get_sheet_service')
+    def test_save_income_decimal_and_literal_comment(self, mock_service):
+        spendings.save_income('+12,50 =1+1', datetime(2026, 1, 1, tzinfo=timezone.utc))
+        values = mock_service.return_value.values().append.call_args.kwargs['body']['values']
+        assert values[0][3:] == [12.5, "'=1+1"]
+
+    @patch('spendings.get_sheet_service')
+    def test_save_income_numeric_comment_is_text(self, mock_service):
+        spendings.save_income('+10 123', datetime(2026, 1, 1, tzinfo=timezone.utc))
+        values = mock_service.return_value.values().append.call_args.kwargs['body']['values']
+        assert values[0][4] == "'123"
+
+    @patch('spendings.get_sheet_service', side_effect=RuntimeError('connection failed'))
+    def test_save_income_reports_uncertain_failure(self, mock_service):
+        result = spendings.save_income('+10 test', datetime.now(timezone.utc))
+        assert 'Check the sheet before retrying' in result
 
     @patch('spendings.get_sheet_service')
     def test_get_total_amount_success(self, mock_service):

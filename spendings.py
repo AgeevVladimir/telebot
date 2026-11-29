@@ -3,7 +3,10 @@ import functools
 from datetime import datetime, timedelta
 import json
 import os
+import re
 import socket
+import math
+from zoneinfo import ZoneInfo
 from urllib3.util.timeout import Timeout
 
 import pandas as pd
@@ -168,6 +171,37 @@ def load_data_from_google_sheets():
     except Exception as e:
         logger.error(f"Error loading data from Google Sheets: {e}", exc_info=True)
         raise
+
+
+def save_income(text, transaction_time):
+    if not isinstance(text, str) or '\n' in text or '\r' in text:
+        return "Please use one line: +5000 description"
+
+    match = re.fullmatch(r'\+(\d+(?:[.,]\d+)?)\s+(.+)', text.strip())
+    if not match or not match.group(2).strip():
+        return "Please provide a positive amount and description: +5000 description"
+
+    amount = float(match.group(1).replace(',', '.'))
+    if not math.isfinite(amount) or amount <= 0:
+        return "Please provide a positive amount and description: +5000 description"
+
+    try:
+        local_time = transaction_time.astimezone(ZoneInfo('Europe/Paris'))
+        month = ('jan', 'feb', 'mar', 'apr', 'may', 'jun',
+                 'jul', 'aug', 'sep', 'oct', 'nov', 'dec')[local_time.month - 1]
+        description = "'" + match.group(2).strip()
+        values = [[local_time.year, month, local_time.strftime('%d.%m.%Y %H:%M:%S'),
+                   amount, description]]
+        get_sheet_service().values().append(
+            spreadsheetId=SPREADSHEET_ID,
+            range='Income!A1:E',
+            valueInputOption='USER_ENTERED',
+            body={'values': values}
+        ).execute()
+        return "Income saved successfully."
+    except Exception:
+        logger.exception("Error saving income")
+        return "Could not confirm income was saved. Check the sheet before retrying."
 
 
 def save_spending(text):
