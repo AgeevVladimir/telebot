@@ -102,9 +102,9 @@ class TestIncomeRouting:
 class TestResponses:
     """Test cases for message processing in responses.py"""
 
-    def test_keyboard_has_separate_cancel_buttons_and_no_cats(self):
+    def test_keyboard_has_separate_cancel_buttons_and_cats(self):
         assert ['❌ Расход', '❌ Доход'] in main.keyboard
-        assert '🐈‍⬛ Котики' not in [button for row in main.keyboard for button in row]
+        assert ['🎁 Подарки', '👕 Шоппинг', '🐈‍⬛ Котики', '🏡 Ремонт'] in main.keyboard
         assert '❌ Отмена' not in [button for row in main.keyboard for button in row]
 
     def test_sample_responses_empty_message(self):

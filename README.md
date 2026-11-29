@@ -136,6 +136,7 @@ Available spending categories:
 - 🎢 Entertainment
 - 🎁 Gifts
 - 👕 Shopping
+- 🐈‍⬛ Cats
 - 🏡 Repairs
 - 🌐 Services
 - 📚 Education
