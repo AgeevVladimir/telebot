@@ -9,6 +9,10 @@ categories = ['🛒 Продукты', '👶 Дети', '🚇 Транспорт
               '🌐 Сервисы', '📚 Образование', '✈️ Путешествия', '🌎 Прочее']
 
 
+def process_income(text, transaction_time):
+    return spendings.save_income(text, transaction_time)
+
+
 def get_pending_expenses(user_id, context_data):
     """Get pending expenses for specific user from context."""
     return context_data.get(f'pending_{user_id}', [])

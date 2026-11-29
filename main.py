@@ -117,7 +117,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         # Pass user_id and context.user_data to responses
         user_id = update.effective_user.id
-        response = responses.sample_responses(text, user_id=user_id, context_data=context.user_data)
+        if text.startswith('+'):
+            response = responses.process_income(text, update.message.date)
+        else:
+            response = responses.sample_responses(text, user_id=user_id, context_data=context.user_data)
         
         await update.message.reply_text(response, reply_markup=reply_markup)
         logger.info(f"Message processed successfully in chat {update.effective_chat.id}")
