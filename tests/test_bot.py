@@ -45,7 +45,7 @@ class TestIncomeRouting:
         context.user_data = {'pending_42': [('10 coffee', 5)]}
 
         with patch('spendings.get_sheet_service') as service, \
-             patch('spendings.update_last_spending_category', return_value='Category updated') as category:
+               patch('spendings.update_last_spending_category', return_value='Category updated for the spending') as category:
             asyncio.run(main.handle_message(update, context))
             update.message.text = '🛒 Продукты'
             asyncio.run(main.handle_message(update, context))
@@ -102,6 +102,11 @@ class TestIncomeRouting:
 class TestResponses:
     """Test cases for message processing in responses.py"""
 
+    def test_keyboard_has_separate_cancel_buttons_and_no_cats(self):
+        assert ['❌ Расход', '❌ Доход'] in main.keyboard
+        assert '🐈‍⬛ Котики' not in [button for row in main.keyboard for button in row]
+        assert '❌ Отмена' not in [button for row in main.keyboard for button in row]
+
     def test_sample_responses_empty_message(self):
         """Test handling of empty messages"""
         result = responses.sample_responses("")
@@ -132,13 +137,40 @@ class TestResponses:
         result = responses.sample_responses("10.50 coffee")
         assert "Error saving spending" in result
 
+    @pytest.mark.parametrize('command', ['❌ Расход', '❌ Отмена'])
     @patch('spendings.delete_last_spending')
-    def test_sample_responses_cancel_command(self, mock_delete):
+    def test_sample_responses_cancel_command(self, mock_delete, command):
         """Test cancel command processing"""
         mock_delete.return_value = "Entry deleted"
-        result = responses.sample_responses("❌ Отмена")
+        result = responses.sample_responses(command)
         mock_delete.assert_called_once()
         assert "Entry deleted" in result
+
+    @patch('spendings.delete_last_spending')
+    @patch('spendings.delete_last_income')
+    def test_sample_responses_cancel_income(self, mock_income, mock_spending):
+        mock_income.return_value = 'Income deleted'
+        context = {'pending_42': [('10 coffee', 5)]}
+        assert responses.sample_responses('❌ Доход', user_id=42, context_data=context) == 'Income deleted'
+        mock_income.assert_called_once_with()
+        mock_spending.assert_not_called()
+        assert context['pending_42'] == [('10 coffee', 5)]
+
+    @patch('spendings.update_last_spending_category', return_value='No spending to update')
+    def test_missing_pending_spending_is_removed_from_queue(self, mock_update):
+        context = {'pending_42': [('10 coffee', 5), ('20 food', 6)]}
+        result = responses.sample_responses('🛒 Продукты', user_id=42, context_data=context)
+        mock_update.assert_called_once_with('🛒 Продукты', 5)
+        assert context['pending_42'] == [('20 food', 6)]
+        assert 'no longer exists' in result
+        assert '20 food' in result
+
+    @patch('spendings.update_last_spending_category', return_value='Error updating category: API error')
+    def test_pending_spending_is_preserved_on_update_error(self, mock_update):
+        context = {'pending_42': [('10 coffee', 5)]}
+        result = responses.sample_responses('🛒 Продукты', user_id=42, context_data=context)
+        assert result == 'Error updating category: API error'
+        assert context['pending_42'] == [('10 coffee', 5)]
 
     @patch('spendings.update_last_spending_category')
     def test_sample_responses_category_selection(self, mock_update):
@@ -299,6 +331,23 @@ class TestSpendings:
         result = spendings.update_last_spending_category("")
         assert "Please provide a valid category" in result
 
+    @pytest.mark.parametrize('values', [[], [[]], [['', '', '', '', '']]])
+    @patch('spendings.get_sheet_service')
+    def test_update_category_does_not_restore_deleted_pending_spending(self, mock_service, values):
+        sheet = mock_service.return_value
+        sheet.values().get.return_value.execute.return_value = {'values': values}
+        result = spendings.update_last_spending_category('🛒 Продукты', 5)
+        assert result == 'No spending to update'
+        sheet.values().get.assert_called_once_with(spreadsheetId=spendings.SPREADSHEET_ID, range='Spendings!A5:E5')
+        sheet.values().update.assert_not_called()
+
+    @patch('spendings.get_sheet_service')
+    def test_update_category_for_existing_pending_spending(self, mock_service):
+        sheet = mock_service.return_value
+        sheet.values().get.return_value.execute.return_value = {'values': [['2026', '01 january', 'date', '10', 'coffee']]}
+        assert spendings.update_last_spending_category('🛒 Продукты', 5) == 'Category updated for the spending'
+        assert sheet.values().update.call_args.kwargs['range'] == 'Spendings!F5'
+
     @patch('spendings.get_sheet_service')
     def test_delete_last_spending_success(self, mock_service):
         """Test successful spending deletion"""
@@ -308,6 +357,7 @@ class TestSpendings:
 
         result = spendings.delete_last_spending()
         assert "deleted successfully" in result
+        assert mock_sheet.values().update.call_args.kwargs['range'] == 'Spendings!A2:F2'
 
     @patch('spendings.get_sheet_service')
     def test_delete_last_spending_no_entries(self, mock_service):
@@ -318,6 +368,37 @@ class TestSpendings:
 
         result = spendings.delete_last_spending()
         assert "No spending entries to delete" in result
+
+    @patch('spendings.get_sheet_service')
+    def test_delete_last_income_only_clears_last_income_row(self, mock_service):
+        sheet = mock_service.return_value
+        sheet.values().get.return_value.execute.return_value = {
+            'values': [['year', 'month', 'date', 'sum', 'comment'], ['2026'], ['2026']]
+        }
+
+        result = spendings.delete_last_income()
+
+        sheet.values().get.assert_called_once_with(spreadsheetId=spendings.SPREADSHEET_ID, range='Income!A:E')
+        sheet.values().update.assert_called_once_with(
+            spreadsheetId=spendings.SPREADSHEET_ID,
+            range='Income!A3:E3',
+            valueInputOption='USER_ENTERED',
+            body={'values': [['', '', '', '', '']]}
+        )
+        assert result == 'Last income entry deleted successfully'
+
+    @pytest.mark.parametrize('values', [[], [['year', 'month', 'date', 'sum', 'comment']]])
+    @patch('spendings.get_sheet_service')
+    def test_delete_last_income_no_entries(self, mock_service, values):
+        sheet = mock_service.return_value
+        sheet.values().get.return_value.execute.return_value = {'values': values}
+
+        assert spendings.delete_last_income() == 'No income entries to delete'
+        sheet.values().update.assert_not_called()
+
+    @patch('spendings.get_sheet_service', side_effect=RuntimeError('connection failed'))
+    def test_delete_last_income_api_error(self, mock_service):
+        assert 'Error deleting income' in spendings.delete_last_income()
 
     def test_get_current_date(self):
         """Test current date retrieval"""
